@@ -8,7 +8,9 @@ const DAYS = {
   fri: 'Friday', sat: 'Saturday', sun: 'Sunday',
 };
 const PHASES = { return: 'Return', build: 'Build', push: 'Push' };
-const TABS = ['today', 'week', 'trends', 'weight'];
+const TABS = ['calendar', 'program', 'trends', 'weight'];
+// Every program the app can run. Program lists them; there is one so far.
+const PROGRAMS = [{ name: '12-week block', file: 'program.json' }];
 const TAGS = { up: '↑ load', reps: '+ reps', repeat: 'repeat', down: '↓ load', new: 'new' };
 const RPES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 const RESUME_MS = 12 * 3600e3; // an unfinished session comes straight back for this long
@@ -16,7 +18,9 @@ const TIMER_MS = 20 * 60e3;
 
 const $ = (id) => document.getElementById(id);
 let program, state;
-let ui = { tab: 'today' }; // today can also hold { day }, { date }, { id }, { edit } or { again }
+// Calendar holds { date, month }. With { id } or { day, date } it shows that session instead.
+// Program can hold { settings } or { list }.
+let ui = { tab: 'calendar' };
 let shownDate; // the day the screen was drawn for
 let damaged = false;
 let unsaved = false;
@@ -48,6 +52,7 @@ const today = () => {
   const two = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 };
+const fullDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 const longDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const kg = (n) => String(Math.round(n * 100) / 100);
 const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(1);
@@ -95,17 +100,25 @@ function save() {
 const decide = (d) => { state.decisions.push({ ...d, date: today() }); save(); };
 const dismissed = (key) => state.decisions.some((d) => d.type === 'dismiss' && d.key === key);
 const go = (next) => {
-  const from = ui.tab;
-  const pill = document.querySelector('.days [aria-pressed=true]')?.offsetLeft;
+  const from = ui;
+  const spot = () => {
+    const el = document.querySelector('.calendar [aria-pressed=true]');
+    return el && { el, x: el.offsetLeft, y: el.offsetTop };
+  };
+  const old = spot();
   ui = next;
   render();
   scrollTo(0, 0);
   // The new screen is live at once; only its looks catch up.
-  const side = Math.sign(TABS.indexOf(ui.tab) - TABS.indexOf(from)) * 20;
-  move($('view'), [{ opacity: 0, transform: `translateX(${side}px)` }, { opacity: 1, transform: 'none' }], 220);
-  const chosen = document.querySelector('.days [aria-pressed=true]');
-  if (chosen && pill != null && pill !== chosen.offsetLeft) {
-    move(chosen, [{ transform: `translateX(${pill - chosen.offsetLeft}px)` }, { transform: 'none' }], 260, '::before');
+  const depth = (u) => (u.id || u.day || u.settings ? 1 : u.list ? -1 : 0);
+  const side = Math.sign(TABS.indexOf(ui.tab) - TABS.indexOf(from.tab) || depth(ui) - depth(from)) * 20;
+  const now = spot();
+  // Between two dates the calendar itself stays still.
+  for (const el of old && now ? [$('view')] : $('main').children) {
+    move(el, [{ opacity: 0, transform: `translateX(${side}px)` }, { opacity: 1, transform: 'none' }], 220);
+  }
+  if (old && now && (old.x !== now.x || old.y !== now.y)) {
+    move(now.el, [{ transform: `translate(${old.x - now.x}px, ${old.y - now.y}px)` }, { transform: 'none' }], 260, '::before');
   }
 };
 
@@ -133,7 +146,7 @@ function notes() {
       list.push(note(`${name}: This has come back. See a sports physician before pushing on.`, dismiss(key)));
     }
   }
-  if (ui.tab !== 'week') return list;
+  if (ui.tab !== 'program') return list;
 
   const week = E.weekNumber(state.settings.startDate, date);
   if (week > E.LAST_WEEK) list.push(note('Block finished', button('Export', doExport)));
@@ -155,45 +168,118 @@ function notes() {
 }
 const drawNotes = () => $('notes')?.replaceChildren(...notes());
 
-// ---------- Today ----------
+// ---------- Calendar ----------
 
-// Which session the Today tab is showing.
-function currentSession() {
-  const date = ui.date ?? today();
-  if (ui.id) {
-    const s = state.sessions.find((x) => x.id === ui.id);
-    if (s) return s;
-  }
-  const recent = E.sorted(state.sessions)
-    .filter((s) => !s.finished && Date.now() - s.touched < RESUME_MS).at(-1);
-  if (!ui.day && !ui.date && recent) return recent;
-  const day = ui.day ?? E.weekday(date);
-  if (!dayOf(day)) return null;
-  const week = E.weekNumber(state.settings.startDate, date);
-  const logged = E.sorted(state.sessions).filter((s) => s.day === day &&
-    E.weekNumber(state.settings.startDate, s.date) === week);
-  return logged.filter((s) => !s.finished).at(-1) ||
-    (!ui.again && logged.at(-1)) ||
-    E.newSession(program, state, day, date, Date.now()); // not stored until the first tap
+const weekOf = (date) => E.weekNumber(state.settings.startDate, date);
+
+// The training day planned for a date, if any.
+function plannedOn(date) {
+  const week = weekOf(date);
+  if (week < 1 || (week > E.LAST_WEEK && weekOf(today()) <= E.LAST_WEEK)) return null;
+  return dayOf(E.weekday(date)) ?? null;
 }
 
-function todayView() {
-  const s = currentSession();
-  const others = state.sessions.filter((x) => !x.finished && x !== s);
+// Where the Calendar tab starts: back in a session that is under way, or on today.
+function calendarStart() {
+  const recent = E.sorted(state.sessions)
+    .filter((s) => !s.finished && Date.now() - s.touched < RESUME_MS).at(-1);
+  return { tab: 'calendar', id: recent?.id };
+}
+
+// The session on screen, or null when the calendar itself is.
+function currentSession() {
+  if (ui.id) return state.sessions.find((s) => s.id === ui.id) ?? null;
+  if (!ui.day) return null;
   const date = ui.date ?? today();
-  const picker = h('div', { className: 'days', role: 'group', 'aria-label': 'Choose a session' },
-    program.days.map((d) => h('button', {
-      type: 'button', 'aria-label': `${DAYS[d.day]}, ${d.name}`, 'aria-pressed': String(s?.day === d.day),
-      onclick: () => go({ tab: 'today', day: d.day, date: ui.date }),
-    }, DAYS[d.day].slice(0, 3))));
-  return [
-    picker,
-    ...(s ? (s.finished && !ui.edit ? summaryView(s) : sessionView(s))
-      : [h('h1', {}, `${DAYS[E.weekday(date)]} · ${weekLabel(E.weekNumber(state.settings.startDate, date))}`),
-        h('p', {}, 'Rest'),
-        dateField(date, (v) => go({ tab: 'today', date: v }))]),
-    ...others.map((x) => button(`Unfinished: ${DAYS[x.day]}, ${longDate(x.date)}`, () => go({ tab: 'today', id: x.id }))),
-  ];
+  return state.sessions.find((s) => !s.finished && s.day === ui.day && s.date === date) ??
+    E.newSession(program, state, ui.day, date, Date.now()); // not stored until the first tap
+}
+
+function calendarView() {
+  const s = currentSession();
+  if (s) {
+    return [
+      button('‹ Calendar', () => go({ tab: 'calendar', date: s.date })),
+      ...(s.finished && !ui.edit ? summaryView(s) : sessionView(s)),
+    ];
+  }
+  return [monthView(), ...dayView(ui.date ?? today())];
+}
+
+function monthView() {
+  const chosen = ui.date ?? today();
+  const root = h('section', { className: 'calendar' });
+  const draw = (month, side) => {
+    ui.month = month;
+    const first = `${month}-01`;
+    const turn = (n) => () => draw(E.addDays(first, n).slice(0, 7), n > 0 ? 1 : -1);
+    const blanks = E.daysBetween(E.mondayOf(first), first);
+    const cells = [];
+    for (let date = first; date.startsWith(month); date = E.addDays(date, 1)) {
+      const plan = plannedOn(date);
+      const done = state.sessions.some((x) => x.finished && x.date === date);
+      const isToday = date === today();
+      cells.push(h('button', {
+        type: 'button', className: `date${isToday ? ' today' : ''}`,
+        'aria-pressed': String(date === chosen), 'aria-current': isToday ? 'date' : null,
+        'aria-label': [fullDate(date), isToday && 'today', plan && `training, ${plan.name}`, done && 'done'].filter(Boolean).join(', '),
+        onclick: () => go({ tab: 'calendar', date, month }),
+      }, h('span', {}, String(+date.slice(8))), h('i', { className: done ? 'done' : plan ? 'plan' : '' }, done ? '✓' : '')));
+    }
+    if (blanks) cells[0].classList.add(`skip-${blanks}`);
+    const grid = h('div', { className: 'month num' },
+      ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => h('b', { 'aria-hidden': 'true' }, d)), cells);
+    root.replaceChildren(
+      h('div', { className: 'row' },
+        h('h1', {}, new Date(`${first}T12:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })),
+        h('div', { className: 'turn' },
+          (month !== today().slice(0, 7) || chosen !== today()) && button('Today', () => go({ tab: 'calendar' })),
+          h('button', { type: 'button', className: 'link', 'aria-label': 'Previous month', onclick: turn(-1) }, '‹'),
+          h('button', { type: 'button', className: 'link', 'aria-label': 'Next month', onclick: turn(31) }, '›'))),
+      grid,
+      h('p', { className: 'key muted small' }, h('i', { className: 'plan' }), 'training', h('i', { className: 'done' }, '✓'), 'done',
+        h('i', { className: 'ring' }), 'today'));
+    if (side) move(grid, [{ opacity: 0, transform: `translateX(${side * 20}px)` }, { opacity: 1, transform: 'none' }], 220);
+  };
+  draw(ui.month ?? chosen.slice(0, 7));
+  return root;
+}
+
+// What is planned for, or was logged on, the chosen date.
+function dayView(date) {
+  const now = today();
+  const week = weekOf(date);
+  const logged = E.sorted(state.sessions).filter((s) => s.date === date);
+  const plan = plannedOn(date);
+  const start = (day, on) => () => go({ tab: 'calendar', day, date: on });
+  const view = [h('h2', { className: 'chosen' }, `${date === now ? 'Today, ' : ''}${fullDate(date)}`)];
+
+  for (const s of logged) {
+    const moved = s.day !== E.weekday(date) && `${DAYS[s.day]} session`;
+    view.push(h('p', { className: 'muted' },
+      [weekLabel(s.week), dayOf(s.day).name, moved, s.easy && 'easy week'].filter(Boolean).join(' · ')));
+    if (s.finished) view.push(...summaryView(s).slice(sessionTitle(s).length));
+    else view.push(button('Continue', () => go({ tab: 'calendar', id: s.id }), 'main-button'));
+  }
+  if (!logged.length && plan) {
+    const doneOn = state.sessions.find((s) => s.finished && s.day === plan.day && weekOf(s.date) === week)?.date;
+    const earlier = E.sessionsBefore(state.sessions, { date, id: Infinity });
+    view.push(
+      h('p', { className: 'muted' }, `${weekLabel(week)} · ${plan.name}${E.isEasy(state.decisions, date) ? ' · easy week' : ''}`),
+      doneOn && h('p', {}, `Already done on ${longDate(doneOn)}.`),
+      button(date < now ? 'Log this session' : date > now ? 'Do this today' : 'Start session',
+        start(plan.day, date < now ? date : now), 'main-button'),
+      ...E.dayTargets(program, state, plan.day, date, earlier, now).map((t) => targetRow(t)));
+  } else if (!logged.length) {
+    view.push(h('p', {}, week < 1 ? `The program starts on ${longDate(E.mondayOf(state.settings.startDate))}.` : 'Rest'));
+  }
+  view.push(
+    ...state.sessions.filter((s) => !s.finished && s.date !== date).map((s) => h('div', {},
+      button(`Unfinished: ${DAYS[s.day]}, ${longDate(s.date)}`, () => go({ tab: 'calendar', id: s.id })))),
+    h('details', {}, h('summary', {}, 'Log a different session'),
+      program.days.map((d) => h('div', {},
+        button(`${DAYS[d.day]} · ${d.name}`, start(d.day, date < now ? date : now))))));
+  return view;
 }
 
 function sessionTitle(s, withDate) {
@@ -229,13 +315,13 @@ function sessionView(s) {
     s.finished = true;
     delete s.lastTick;
     commit();
-    go({ tab: 'today', id: s.id });
+    go({ tab: 'calendar', id: s.id });
   };
   const remove = () => {
     if (!confirm('Delete this session? This cannot be undone.')) return;
     state.sessions = state.sessions.filter((x) => x !== s);
     save();
-    go({ tab: 'today' });
+    go({ tab: 'calendar', date: s.date });
   };
   const deleteButton = button('Delete session', remove);
   deleteButton.hidden = !state.sessions.includes(s);
@@ -246,7 +332,7 @@ function sessionView(s) {
     const { week, phase } = E.contextOn(program, state, date);
     Object.assign(s, { date, week, phase });
     commit();
-    go({ tab: 'today', id: s.id, edit: ui.edit });
+    go({ tab: 'calendar', id: s.id, edit: ui.edit });
   };
 
   return [
@@ -344,7 +430,7 @@ function exerciseView(s, slot, entry, earlier, commit) {
 // What a finished session did to the targets for the same day next week.
 function summaryView(s) {
   const upTo = [...E.sessionsBefore(state.sessions, s), s];
-  const targets = E.dayTargets(program, state, s.day, E.addDays(s.date, 7), upTo);
+  const targets = E.dayTargets(program, state, s.day, E.addDays(s.date, 7), upTo, today());
   return [
     ...sessionTitle(s, true),
     h('p', {}, s.easy ? 'Finished. Easy week, so targets stay the same.' : 'Finished. Next time:'),
@@ -353,8 +439,8 @@ function summaryView(s) {
       const skipped = !e || !(e.pain || e.sets.some((x) => x.done));
       return targetRow(t, e?.pain ? 'stopped, pain' : skipped ? 'skipped' : s.easy ? 'no change' : null);
     }),
-    h('div', {}, button('Correct this session', () => go({ tab: 'today', id: s.id, edit: true }))),
-    h('div', {}, button('Log it again', () => go({ tab: 'today', day: s.day, again: true }))),
+    h('div', {}, button('Correct this session', () => go({ tab: 'calendar', id: s.id, edit: true }))),
+    h('div', {}, button('Log it again', () => go({ tab: 'calendar', day: s.day }))),
   ];
 }
 
@@ -367,7 +453,7 @@ function targetRow(t, tag) {
     h('div', { className: 'muted small num' }, `${t.sets} × ${same ? t.reps[0] : t.reps.join(', ')} · ${load}`));
 }
 
-function drawTimer(s = ui.tab === 'today' && currentSession()) {
+function drawTimer(s = ui.tab === 'calendar' && currentSession()) {
   const el = $('timer');
   const last = s && !s.finished && s.lastTick;
   const gone = last ? Math.max(0, Date.now() - last.at) : Infinity;
@@ -379,33 +465,43 @@ function drawTimer(s = ui.tab === 'today' && currentSession()) {
   el.textContent = `${clock(Math.floor(gone / 1000))} · rest ${clock(slot?.restSec ?? 90)}`;
 }
 
-// ---------- Week ----------
+// ---------- Program ----------
 
-function weekView() {
+const phaseLabel = (week) => (week < 1 ? `Starts ${longDate(E.mondayOf(state.settings.startDate))}`
+  : week > E.LAST_WEEK ? `Week ${week}, block finished` : `Week ${week} of ${E.LAST_WEEK} · ${PHASES[E.phaseOf(week)]}`);
+
+function programsView() {
+  return [
+    h('h1', {}, 'Programs'),
+    ...PROGRAMS.map((p) => h('button', { type: 'button', className: 'program', onclick: () => go({ tab: 'program' }) },
+      h('span', { className: 'row' }, h('strong', {}, p.name), h('span', { className: 'changed' }, '✓ Current')),
+      h('span', { className: 'muted small' }, phaseLabel(weekOf(today()))),
+      h('span', { className: 'muted small' }, program.days.map((d) => DAYS[d.day].slice(0, 3)).join(', ')))),
+  ];
+}
+
+function programView() {
+  if (ui.settings) return settingsView();
+  if (ui.list) return programsView();
   const date = today();
-  const { startDate } = state.settings;
-  const { week, phase, easy } = E.contextOn(program, state, date);
-  const title = week < 1 ? `Starts ${longDate(E.mondayOf(startDate))}`
-    : week > E.LAST_WEEK ? `Week ${week}` : `Week ${week} of ${E.LAST_WEEK} · ${PHASES[phase]}`;
-  const finished = E.sorted(state.sessions).filter((s) => s.finished);
+  const week = weekOf(date);
 
   return [
-    h('div', { className: 'row' }, h('h1', {}, title),
-      h('button', { type: 'button', className: 'gear', 'aria-label': 'Settings', onclick: () => go({ tab: 'week', settings: true }) }, '⚙\uFE0E')),
-    easy && h('p', { className: 'muted' }, 'Easy week: half the sets, same loads.'),
+    h('div', { className: 'row' }, button('‹ Programs', () => go({ tab: 'program', list: true })),
+      h('button', { type: 'button', className: 'gear', 'aria-label': 'Settings', onclick: () => go({ tab: 'program', settings: true }) }, '⚙\uFE0E')),
+    h('h1', {}, PROGRAMS[0].name),
+    h('p', { className: 'muted' }, phaseLabel(week)),
+    E.isEasy(state.decisions, date) && h('p', { className: 'muted' }, 'Easy week: half the sets, same loads.'),
     ...program.days.map((d) => {
-      const done = finished.some((s) => s.day === d.day && E.weekNumber(startDate, s.date) === week);
-      const targets = E.dayTargets(program, state, d.day, done ? E.addDays(date, 7) : date);
+      const done = E.sorted(state.sessions).findLast((s) => s.finished && s.day === d.day && weekOf(s.date) === week);
+      const targets = E.dayTargets(program, state, d.day, done ? E.addDays(date, 7) : date, state.sessions, date);
       return h('section', { className: 'day' },
-        h('button', { type: 'button', onclick: () => go({ tab: 'today', day: d.day }) },
+        h('button', { type: 'button', onclick: () => go(done ? { tab: 'calendar', id: done.id } : { tab: 'calendar', day: d.day }) },
           h('span', { className: 'row' }, h('strong', {}, `${DAYS[d.day]} · ${d.name}`),
             done && h('span', { className: 'changed' }, '✓ Done'))),
         done && h('p', { className: 'muted small' }, 'Next time:'),
         targets.map((t) => targetRow(t)));
     }),
-    finished.length > 0 && h('details', { className: 'day' }, h('summary', {}, 'Past sessions'),
-      finished.reverse().map((s) => h('div', {},
-        button(`${longDate(s.date)} · ${DAYS[s.day]}`, () => go({ tab: 'today', id: s.id }))))),
   ].filter(Boolean);
 }
 
@@ -567,7 +663,7 @@ async function doImport(e) {
     return alert('Could not save the import. Nothing was changed.');
   }
   damaged = unsaved = false;
-  go({ tab: 'week' });
+  go({ tab: 'program' });
 }
 
 function settingsView() {
@@ -593,7 +689,7 @@ function settingsView() {
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: doImport });
 
   return [
-    button('‹ Week', () => go({ tab: 'week' })),
+    button('‹ Program', () => go({ tab: 'program' })),
     h('h1', {}, 'Settings'),
     field('Start date', h('input', {
       type: 'date', value: settings.startDate, required: true,
@@ -635,10 +731,9 @@ function installView() {
 
 function render() {
   shownDate = today();
-  const view = ui.tab === 'weight' ? weightView() : ui.tab === 'today' ? todayView() : ui.tab === 'trends' ? trendsView()
-    : ui.settings ? settingsView() : weekView();
-  // The day picker stays still while the screen under it changes.
-  const picker = view[0]?.className === 'days' ? view.shift() : '';
+  const view = { calendar: calendarView, program: programView, trends: trendsView, weight: weightView }[ui.tab]();
+  // The calendar stays still while the day under it changes.
+  const picker = view[0]?.className === 'calendar' ? view.shift() : '';
   $('main').replaceChildren(h('div', { id: 'notes' }), picker, h('div', { id: 'view' }, view));
   drawNotes();
   $('tabs').hidden = false;
@@ -670,10 +765,14 @@ async function start() {
     return;
   }
   navigator.storage?.persist?.().catch(() => {});
-  program = await (await fetch('program.json')).json();
+  program = await (await fetch(PROGRAMS[0].file)).json();
   ({ state, damaged } = store.load(program.startDate));
   $('tabs').append(...TABS.map((tab) =>
-    button(tab[0].toUpperCase() + tab.slice(1), () => go({ tab }), '')));
+    button(tab[0].toUpperCase() + tab.slice(1), () => {
+      // Coming from another tab returns to a session under way; a second tap shows the calendar.
+      go(tab === 'calendar' && ui.tab !== tab ? calendarStart() : { tab });
+    }, '')));
+  ui = calendarStart();
   render();
   document.addEventListener('touchstart', () => {}, { passive: true }); // lets iOS show pressed states
   document.addEventListener('toggle', (e) => {
@@ -685,7 +784,7 @@ async function start() {
   setInterval(() => { if (!$('timer').hidden) drawTimer(); }, 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (today() !== shownDate) go({ tab: ui.tab }); // an unfinished session still comes back
+    if (today() !== shownDate) go(ui.tab === 'calendar' ? calendarStart() : { tab: ui.tab });
     else drawTimer();
   });
   watchForUpdates().catch(() => {});

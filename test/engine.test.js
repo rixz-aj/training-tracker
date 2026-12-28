@@ -335,3 +335,10 @@ test('weekly sets and average RPE', () => {
     session(monday(2), { a: entry(50, [8, 8], 8) }, { finished: false })];
   assert.deepEqual(E.weeklyLoad(s, START), [{ week: 1, sets: 3, rpe: 7.5 }, { week: 2, sets: 1, rpe: null }]);
 });
+
+test('planning ahead does not judge a week that is still running', () => {
+  const o = state({ sessions: [...lift(CHEST, rising), ...lift(LEGS.slice(0, 2), level, 9)] });
+  const ahead = (now) => E.dayTargets(program, o, 'tue', monday(9), o.sessions, now)[0].sets;
+  assert.equal(ahead(monday(8)), 4);
+  assert.equal(ahead(monday(9)), 3);
+});

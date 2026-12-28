@@ -323,21 +323,22 @@ export function weeklyLoad(sessions, startDate) {
 
 // ---------- Putting it together ----------
 
-export function contextOn(program, state, date) {
+// `now` matters when planning ahead: gates only judge weeks that are really over.
+export function contextOn(program, state, date, now = date) {
   const week = weekNumber(state.settings.startDate, date);
   return {
     week,
     phase: phaseOf(week),
     easy: isEasy(state.decisions, date),
-    gates: gatesOn(program, state, date),
+    gates: gatesOn(program, state, now < date ? now : date),
   };
 }
 
 export const stepFor = (slot, settings) => settings.steps[slot.name] ?? slot.step;
 
 // Targets for one training day as they stand on `date`, from the sessions given.
-export function dayTargets(program, state, day, date, sessions = state.sessions) {
-  const ctx = contextOn(program, state, date);
+export function dayTargets(program, state, day, date, sessions = state.sessions, now = date) {
+  const ctx = contextOn(program, state, date, now);
   return program.days.find((d) => d.day === day).slots.map((slot) => {
     const full = setsFor(slot, ctx.phase, ctx.gates);
     const sets = ctx.easy ? Math.ceil(full / 2) : full;

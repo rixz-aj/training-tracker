@@ -107,17 +107,48 @@ input:disabled, button:disabled { opacity: .4; }
   border-color: var(--accent);
   color: var(--bg);
 }
-.days { display: flex; gap: 4px; margin-bottom: 12px; }
-.days button { position: relative; flex: 1; text-align: center; color: var(--accent); }
-.days button[aria-pressed=true] { z-index: 0; color: var(--bg); font-weight: 600; }
-.days button[aria-pressed=true]::before {
+.calendar { margin-bottom: 8px; }
+.turn { display: flex; }
+.turn button { text-align: center; }
+.turn [aria-label] { font-size: 26px; line-height: 1; }
+.month { display: grid; grid-template-columns: repeat(7, 1fr); margin: 4px -10px 0; text-align: center; }
+.month b { color: var(--muted); font-size: 13px; font-weight: 400; }
+.date { position: relative; height: 50px; padding-top: 4px; text-align: center; line-height: 32px; }
+.date span { display: block; }
+.date::before {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 3px;
+  left: calc(50% - 17px);
   z-index: -1;
-  background: var(--accent);
-  border-radius: 8px;
+  width: 34px;
+  height: 34px;
+  box-sizing: border-box;
+  border-radius: 50%;
 }
+.date, .month { z-index: 0; }
+.date.today { color: var(--accent); font-weight: 700; }
+.date.today::before { border: 2px solid var(--accent); }
+.date[aria-pressed=true] { color: var(--bg); font-weight: 600; }
+.date[aria-pressed=true]::before { background: var(--accent); }
+.date.today[aria-pressed=true]::before { padding: 2px; background-clip: content-box; }
+.skip-1 { grid-column-start: 2; }
+.skip-2 { grid-column-start: 3; }
+.skip-3 { grid-column-start: 4; }
+.skip-4 { grid-column-start: 5; }
+.skip-5 { grid-column-start: 6; }
+.skip-6 { grid-column-start: 7; }
+i { font-style: normal; }
+.date i { display: block; height: 10px; font-size: 11px; font-weight: 700; line-height: 10px; color: var(--accent); }
+.date .plan { width: 6px; height: 6px; margin: 2px auto; }
+.plan { background: var(--accent); border-radius: 50%; }
+.key { display: flex; align-items: center; gap: 6px; }
+.key .plan { width: 6px; height: 6px; }
+.key .done { margin-left: 12px; color: var(--accent); font-weight: 700; }
+.key .ring { width: 12px; height: 12px; margin-left: 12px; border: 2px solid var(--accent); border-radius: 50%; }
+.chosen { margin-top: 16px; }
+.program { display: block; width: 100%; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.program > .muted { display: block; }
 
 .day { margin-top: 20px; }
 .day > button { width: 100%; border-bottom: 1px solid var(--line); }
