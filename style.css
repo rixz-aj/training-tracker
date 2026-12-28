@@ -27,6 +27,7 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 main {
+  overflow-x: clip;
   max-width: 560px;
   margin: 0 auto;
   padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
@@ -89,26 +90,34 @@ input:disabled, button:disabled { opacity: .4; }
 .heads { margin: 8px 0 -4px; text-align: center; }
 .tick { display: grid; place-items: center; width: 52px; }
 .tick::before {
-  content: "";
+  content: "✓";
+  display: grid;
+  place-items: center;
   width: 30px;
   height: 30px;
   border: 2px solid var(--muted);
   border-radius: 50%;
-}
-.tick[aria-pressed=true]::before {
-  content: "✓";
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
+  color: transparent;
   font-size: 17px;
   font-weight: 700;
   line-height: 1;
 }
+.tick[aria-pressed=true]::before {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
 .days { display: flex; gap: 4px; margin-bottom: 12px; }
-.days button { flex: 1; text-align: center; border-radius: 8px; color: var(--accent); }
-.days button[aria-pressed=true] { background: var(--accent); color: var(--bg); font-weight: 600; }
+.days button { position: relative; flex: 1; text-align: center; color: var(--accent); }
+.days button[aria-pressed=true] { z-index: 0; color: var(--bg); font-weight: 600; }
+.days button[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent);
+  border-radius: 8px;
+}
 
 .day { margin-top: 20px; }
 .day > button { width: 100%; border-bottom: 1px solid var(--line); }
@@ -128,7 +137,8 @@ section > h2 { margin-top: 24px; }
 .chart { display: block; width: 100%; height: auto; touch-action: pan-y; }
 .chart text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .grid { stroke: var(--line); stroke-width: 1; }
-.guide { stroke: var(--muted); stroke-width: 1; }
+.guide { stroke: var(--muted); stroke-width: 1; opacity: 0; }
+.guide.on { opacity: 1; }
 .dot { fill: var(--muted); stroke: var(--bg); stroke-width: 1; }
 .spark .dot { stroke: none; }
 .bar { fill: var(--accent); }
@@ -159,3 +169,13 @@ nav { bottom: 0; display: flex; height: var(--tabs); padding-bottom: env(safe-ar
 nav button { flex: 1; text-align: center; color: var(--muted); }
 nav button[aria-current=page] { color: var(--accent); font-weight: 600; }
 #timer { bottom: var(--tabs); padding: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Motion: short, and only on opacity, colour and transform so it stays smooth. */
+@media (prefers-reduced-motion: no-preference) {
+  button, input, select, summary { transition: opacity .15s, color .15s; }
+  .tick::before { transition: background-color .15s, border-color .15s, color .15s, transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+  .tick:active::before { transform: scale(.86); transition-duration: .08s; }
+  .guide { transition: transform .1s ease-out, opacity .15s; }
+  .dot, .bar { transition: fill .1s, opacity .1s; }
+}
+button:not(.tick):active, summary:active { opacity: .5; }

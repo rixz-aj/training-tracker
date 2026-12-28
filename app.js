@@ -8,6 +8,7 @@ const DAYS = {
   fri: 'Friday', sat: 'Saturday', sun: 'Sunday',
 };
 const PHASES = { return: 'Return', build: 'Build', push: 'Push' };
+const TABS = ['today', 'week', 'trends', 'weight'];
 const TAGS = { up: '↑ load', reps: '+ reps', repeat: 'repeat', down: '↓ load', new: 'new' };
 const RPES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 const RESUME_MS = 12 * 3600e3; // an unfinished session comes straight back for this long
@@ -22,6 +23,12 @@ let unsaved = false;
 let waiting = null; // a new service worker, ready to take over
 
 // ---------- Helpers ----------
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function move(el, frames, duration, pseudoElement) {
+  if (calm.matches || !el?.animate) return null;
+  return el.animate(frames, { duration, easing: 'cubic-bezier(.2, .8, .2, 1)', pseudoElement });
+}
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -87,7 +94,20 @@ function save() {
 }
 const decide = (d) => { state.decisions.push({ ...d, date: today() }); save(); };
 const dismissed = (key) => state.decisions.some((d) => d.type === 'dismiss' && d.key === key);
-const go = (next) => { ui = next; render(); scrollTo(0, 0); };
+const go = (next) => {
+  const from = ui.tab;
+  const pill = document.querySelector('.days [aria-pressed=true]')?.offsetLeft;
+  ui = next;
+  render();
+  scrollTo(0, 0);
+  // The new screen is live at once; only its looks catch up.
+  const side = Math.sign(TABS.indexOf(ui.tab) - TABS.indexOf(from)) * 20;
+  move($('view'), [{ opacity: 0, transform: `translateX(${side}px)` }, { opacity: 1, transform: 'none' }], 220);
+  const chosen = document.querySelector('.days [aria-pressed=true]');
+  if (chosen && pill != null && pill !== chosen.offsetLeft) {
+    move(chosen, [{ transform: `translateX(${pill - chosen.offsetLeft}px)` }, { transform: 'none' }], 260, '::before');
+  }
+};
 
 // ---------- Notes at the top of a screen ----------
 
@@ -96,7 +116,12 @@ const note = (text, ...actions) => h('div', { className: 'note', role: 'status' 
 function notes() {
   const date = today();
   const list = [];
-  const dismiss = (key) => button('Dismiss', () => { decide({ type: 'dismiss', key }); drawNotes(); });
+  const dismiss = (key) => button('Dismiss', (e) => {
+    decide({ type: 'dismiss', key });
+    const fade = move(e.target.closest('.note'), [{ opacity: 1 }, { opacity: 0 }], 160);
+    if (fade) fade.onfinish = drawNotes;
+    else drawNotes();
+  });
 
   if (unsaved) list.push(note('Could not save. Export now, then free some space on the phone.', button('Export', doExport)));
   if (damaged) list.push(note('The saved data could not be read. A copy was kept. Import your last export in Settings.'));
@@ -346,8 +371,10 @@ function drawTimer(s = ui.tab === 'today' && currentSession()) {
   const el = $('timer');
   const last = s && !s.finished && s.lastTick;
   const gone = last ? Math.max(0, Date.now() - last.at) : Infinity;
+  const appears = el.hidden && gone <= TIMER_MS;
   el.hidden = gone > TIMER_MS;
   if (el.hidden) return;
+  if (appears) move(el, [{ opacity: 0, transform: 'translateY(100%)' }, { opacity: 1, transform: 'none' }], 260);
   const slot = dayOf(s.day).slots.find((x) => x.id === last.slot);
   el.textContent = `${clock(Math.floor(gone / 1000))} · rest ${clock(slot?.restSec ?? 90)}`;
 }
@@ -421,13 +448,18 @@ function trendsView() {
     }));
     const line = E.fitLine(points);
     const value = (y) => `${y.toFixed(1)} kg`;
-    return h('details', { className: 'lift' },
-      h('summary', {},
+    // The full chart is only built when the lift is opened, so the tab itself appears quickly.
+    const open = () => {
+      if (item.children.length > 1) return;
+      item.append(...chart({ title: slot.name, points, line, format: value, minSpan: 5, ...dated }),
+        numbersTable(['Date', 'Best set', 'Est. max'], points.map((p) => [p.label, p.note, value(p.y)]).reverse()));
+    };
+    const item = h('details', { className: 'lift' },
+      h('summary', { onclick: open },
         h('span', { className: 'name' }, slot.name,
           h('span', { className: 'muted small num' }, `${value(points.at(-1).y)}${line ? ` · ${perWeek(line)}` : ''}`)),
-        sparkline(points, line, dated.domain)),
-      chart({ title: slot.name, points, line, format: value, minSpan: 5, ...dated }),
-      numbersTable(['Date', 'Best set', 'Est. max'], points.map((p) => [p.label, p.note, value(p.y)]).reverse()));
+        sparkline(points, line, dated.domain)));
+    return item;
   });
 
   const load = E.weeklyLoad(state.sessions, startDate);
@@ -605,12 +637,12 @@ function render() {
   shownDate = today();
   const view = ui.tab === 'weight' ? weightView() : ui.tab === 'today' ? todayView() : ui.tab === 'trends' ? trendsView()
     : ui.settings ? settingsView() : weekView();
-  $('main').replaceChildren(h('div', { id: 'notes' }), ...view.filter(Boolean));
+  // The day picker stays still while the screen under it changes.
+  const picker = view[0]?.className === 'days' ? view.shift() : '';
+  $('main').replaceChildren(h('div', { id: 'notes' }), picker, h('div', { id: 'view' }, view));
   drawNotes();
   $('tabs').hidden = false;
-  $('tabs').replaceChildren(...['today', 'week', 'trends', 'weight'].map((tab) => h('button', {
-    type: 'button', 'aria-current': ui.tab === tab ? 'page' : null, onclick: () => go({ tab }),
-  }, tab[0].toUpperCase() + tab.slice(1))));
+  [...$('tabs').children].forEach((b, i) => b.setAttribute('aria-current', TABS[i] === ui.tab ? 'page' : 'false'));
   drawTimer();
 }
 
@@ -640,7 +672,16 @@ async function start() {
   navigator.storage?.persist?.().catch(() => {});
   program = await (await fetch('program.json')).json();
   ({ state, damaged } = store.load(program.startDate));
+  $('tabs').append(...TABS.map((tab) =>
+    button(tab[0].toUpperCase() + tab.slice(1), () => go({ tab }), '')));
   render();
+  document.addEventListener('touchstart', () => {}, { passive: true }); // lets iOS show pressed states
+  document.addEventListener('toggle', (e) => {
+    if (!e.target.open) return;
+    for (const el of [...e.target.children].slice(1)) {
+      move(el, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], 220);
+    }
+  }, true);
   setInterval(() => { if (!$('timer').hidden) drawTimer(); }, 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;

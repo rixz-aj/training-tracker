@@ -48,7 +48,7 @@ export function chart({ title, points, line, domain, bars = false, format, tick 
   }
   root.append(text(left, H - 5, 'start', ends[0]), text(W - right, H - 5, 'end', ends[1]));
 
-  const guide = svg('line', { class: 'guide', y1: top, y2: H - bottom, visibility: 'hidden' });
+  const guide = svg('line', { class: 'guide', x1: 0, x2: 0, y1: top, y2: H - bottom });
   root.append(guide);
   const drawn = points.map((p) => {
     if (!bars) return svg('circle', { class: 'dot', cx: X(p.x), cy: Y(p.y), r: 4 });
@@ -69,9 +69,8 @@ export function chart({ title, points, line, domain, bars = false, format, tick 
     const value = document.createElement('strong');
     value.textContent = format(points[i].y);
     readout.replaceChildren(value, ` · ${points[i].note ? points[i].note + ' · ' : ''}${points[i].label}`);
-    guide.setAttribute('visibility', touched ? 'visible' : 'hidden');
-    guide.setAttribute('x1', X(points[i].x));
-    guide.setAttribute('x2', X(points[i].x));
+    guide.style.transform = `translateX(${X(points[i].x)}px)`;
+    guide.classList.toggle('on', touched);
     drawn.forEach((el, j) => el.classList.toggle('picked', touched && i === j));
   };
   const point = (e) => {
