@@ -1,9 +1,9 @@
 // Bump VERSION with every release: the phone keeps the old files until it changes.
-const VERSION = '1';
+const VERSION = '2';
 const PREFIX = 'training-tracker-';
 const CACHE = PREFIX + VERSION;
 const FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'engine.js', 'store.js', 'program.json',
+  './', 'index.html', 'style.css', 'app.js', 'engine.js', 'store.js', 'charts.js', 'program.json',
   'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png',
 ];
 

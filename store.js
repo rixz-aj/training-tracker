@@ -1,7 +1,7 @@
 // Load, save, export and import. Everything lives in one versioned object.
 
 const KEY = 'training-tracker';
-const VERSION = 1;
+const VERSION = 2;
 
 const blank = (startDate) => ({
   app: KEY,
@@ -13,11 +13,27 @@ const blank = (startDate) => ({
   lastExport: null,
 });
 
+// Version 1 kept one RPE per exercise, for its last set.
+function upgrade(x) {
+  if (x?.version !== 1) return x;
+  for (const s of x.sessions) {
+    for (const e of Object.values(s.slots)) {
+      const last = e.sets.filter((set) => set.done).at(-1) ?? e.sets.at(-1);
+      for (const set of e.sets) set.rpe = set === last ? e.rpe : null;
+      delete e.rpe;
+    }
+  }
+  x.version = 2;
+  return x;
+}
+
 export function load(startDate) {
   const raw = localStorage.getItem(KEY);
   if (!raw) return { state: blank(startDate), damaged: false };
   try {
-    const state = JSON.parse(raw);
+    const saved = JSON.parse(raw);
+    if (saved?.version === 1) localStorage.setItem(KEY + '-v1', raw); // kept in case the upgrade is wrong
+    const state = upgrade(saved);
     if (!problemWith(state)) return { state, damaged: false };
   } catch { /* fall through */ }
   localStorage.setItem(KEY + '-damaged', raw); // never throw the only copy away
@@ -43,9 +59,10 @@ const isDate = (x) => {
   return !Number.isNaN(+d) && d.toISOString().startsWith(x);
 };
 const isSet = (s) => isObject(s) && typeof s.done === 'boolean' && isNumber(s.reps, 0, 999) &&
+  (s.rpe === null || isNumber(s.rpe, 1, 10)) &&
   (isNumber(s.load, 0, 9999) || (s.load === null && !s.done));
 const isEntry = (e) => isObject(e) && isNumber(e.prescribed, 1, 20) && isNumber(e.cap, 1, 10) &&
-  typeof e.pain === 'boolean' && (e.rpe === null || isNumber(e.rpe, 1, 10)) &&
+  typeof e.pain === 'boolean' &&
   Array.isArray(e.sets) && e.sets.every(isSet);
 const isSession = (s) => isObject(s) && isNumber(s.id, 0, Infinity) && isDate(s.date) &&
   ['mon', 'tue', 'thu', 'fri', 'sat'].includes(s.day) && Number.isInteger(s.week) &&
@@ -98,7 +115,7 @@ export async function exportFile(state, today) {
 export async function readImport(file) {
   let state;
   try {
-    state = JSON.parse(await file.text());
+    state = upgrade(JSON.parse(await file.text()));
   } catch {
     return { problem: 'This file could not be read.' };
   }

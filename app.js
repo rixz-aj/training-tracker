@@ -1,6 +1,7 @@
 // Screens and events. All the arithmetic is in engine.js, all the storage in store.js.
 import * as E from './engine.js';
 import * as store from './store.js';
+import { chart, sparkline } from './charts.js';
 
 const DAYS = {
   mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday',
@@ -8,12 +9,13 @@ const DAYS = {
 };
 const PHASES = { return: 'Return', build: 'Build', push: 'Push' };
 const TAGS = { up: '↑ load', reps: '+ reps', repeat: 'repeat', down: '↓ load', new: 'new' };
+const RPES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 const RESUME_MS = 12 * 3600e3; // an unfinished session comes straight back for this long
 const TIMER_MS = 20 * 60e3;
 
 const $ = (id) => document.getElementById(id);
 let program, state;
-let ui = { tab: 'today' }; // today can also hold { day }, { id }, { edit } or { again }
+let ui = { tab: 'today' }; // today can also hold { day }, { date }, { id }, { edit } or { again }
 let shownDate; // the day the screen was drawn for
 let damaged = false;
 let unsaved = false;
@@ -29,7 +31,7 @@ function h(tag, props = {}, ...children) {
     else if (k in el && !k.includes('-') && k !== 'list') el[k] = v;
     else el.setAttribute(k, v);
   }
-  el.append(...children.flat().filter((c) => c != null && c !== false));
+  el.append(...children.flat(Infinity).filter((c) => c != null && c !== false));
   return el;
 }
 const button = (text, onclick, className = 'link') => h('button', { type: 'button', className, onclick }, text);
@@ -44,6 +46,12 @@ const kg = (n) => String(Math.round(n * 100) / 100);
 const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(1);
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const dayOf = (key) => program.days.find((d) => d.day === key);
+const field = (label, control) => h('label', { className: 'field' }, h('span', {}, label), control);
+// A date up to today. Clearing it means today.
+const dateField = (value, onpick) => field('Date', h('input', {
+  type: 'date', value, max: today(),
+  onchange: (e) => onpick(e.target.value && e.target.value < today() ? e.target.value : today()),
+}));
 const weekLabel = (week) => (week < 1 ? 'before week 1' : `Week ${week}`);
 
 function parse(text, min, max) {
@@ -126,14 +134,14 @@ const drawNotes = () => $('notes')?.replaceChildren(...notes());
 
 // Which session the Today tab is showing.
 function currentSession() {
-  const date = today();
+  const date = ui.date ?? today();
   if (ui.id) {
     const s = state.sessions.find((x) => x.id === ui.id);
     if (s) return s;
   }
   const recent = E.sorted(state.sessions)
     .filter((s) => !s.finished && Date.now() - s.touched < RESUME_MS).at(-1);
-  if (!ui.day && recent) return recent;
+  if (!ui.day && !ui.date && recent) return recent;
   const day = ui.day ?? E.weekday(date);
   if (!dayOf(day)) return null;
   const week = E.weekNumber(state.settings.startDate, date);
@@ -147,20 +155,24 @@ function currentSession() {
 function todayView() {
   const s = currentSession();
   const others = state.sessions.filter((x) => !x.finished && x !== s);
+  const date = ui.date ?? today();
+  const picker = h('div', { className: 'days', role: 'group', 'aria-label': 'Choose a session' },
+    program.days.map((d) => h('button', {
+      type: 'button', 'aria-label': `${DAYS[d.day]}, ${d.name}`, 'aria-pressed': String(s?.day === d.day),
+      onclick: () => go({ tab: 'today', day: d.day, date: ui.date }),
+    }, DAYS[d.day].slice(0, 3))));
   return [
+    picker,
     ...(s ? (s.finished && !ui.edit ? summaryView(s) : sessionView(s))
-      : [h('h1', {}, `${DAYS[E.weekday(today())]} · ${weekLabel(E.weekNumber(state.settings.startDate, today()))}`),
-        h('p', {}, 'Rest')]),
+      : [h('h1', {}, `${DAYS[E.weekday(date)]} · ${weekLabel(E.weekNumber(state.settings.startDate, date))}`),
+        h('p', {}, 'Rest'),
+        dateField(date, (v) => go({ tab: 'today', date: v }))]),
     ...others.map((x) => button(`Unfinished: ${DAYS[x.day]}, ${longDate(x.date)}`, () => go({ tab: 'today', id: x.id }))),
-    h('details', {},
-      h('summary', {}, s ? 'Open another session' : 'Open a session'),
-      program.days.map((d) => h('div', {},
-        button(`${DAYS[d.day]} · ${d.name}`, () => go({ tab: 'today', day: d.day }))))),
   ];
 }
 
-function sessionTitle(s) {
-  const extra = [dayOf(s.day).name, s.date !== today() && longDate(s.date), s.easy && 'easy week'].filter(Boolean);
+function sessionTitle(s, withDate) {
+  const extra = [dayOf(s.day).name, withDate && s.date !== today() && longDate(s.date), s.easy && 'easy week'].filter(Boolean);
   return [h('h1', {}, `${DAYS[s.day]} · ${weekLabel(s.week)}`), h('p', { className: 'muted' }, extra.join(' · '))];
 }
 
@@ -203,8 +215,18 @@ function sessionView(s) {
   const deleteButton = button('Delete session', remove);
   deleteButton.hidden = !state.sessions.includes(s);
 
+  // Before the first tap, another date means a fresh plan. After it, only the date moves.
+  const moveTo = (date) => {
+    if (!state.sessions.includes(s)) return go({ ...ui, date });
+    const { week, phase } = E.contextOn(program, state, date);
+    Object.assign(s, { date, week, phase });
+    commit();
+    go({ tab: 'today', id: s.id, edit: ui.edit });
+  };
+
   return [
     ...sessionTitle(s),
+    dateField(s.date, moveTo),
     ...dayOf(s.day).slots.filter((slot) => s.slots[slot.id])
       .map((slot) => exerciseView(s, slot, s.slots[slot.id], earlier, commit)),
     problem,
@@ -221,12 +243,11 @@ function exerciseView(s, slot, entry, earlier, commit) {
   const drawState = () => {
     hint.textContent = entry.pain ? 'Stopped. Flag recorded.' : hintFor(target, slot, entry.cap);
     painButton.textContent = entry.pain ? 'Undo pain flag' : 'Pain or tingling';
-    rows.forEach(({ load, reps, tick }, i) => {
+    rows.forEach(({ load, reps, rpe, tick }, i) => {
       const { done } = entry.sets[i];
       tick.setAttribute('aria-pressed', done);
-      for (const el of [load, reps, tick]) el.disabled = entry.pain && !done;
+      for (const el of [load, reps, rpe, tick]) el.disabled = entry.pain && !done;
     });
-    rpe.forEach((b, i) => b.setAttribute('aria-pressed', entry.rpe === i + 6));
   };
 
   entry.sets.forEach((set, i) => {
@@ -247,7 +268,7 @@ function exerciseView(s, slot, entry, earlier, commit) {
     const reps = numberInput({
       min: 0, max: 99, whole: true, get: () => set.reps,
       set: (v) => { set.reps = v; commit(); },
-      props: { className: 'reps', 'aria-label': `${slot.name}, set ${n}, reps` },
+      props: { 'aria-label': `${slot.name}, set ${n}, reps` },
     });
     const tick = h('button', {
       type: 'button', className: 'tick', 'aria-label': `${slot.name}, set ${n} done`,
@@ -267,13 +288,14 @@ function exerciseView(s, slot, entry, earlier, commit) {
         drawTimer(s);
       },
     });
-    rows.push({ load, reps, tick });
+    const rpe = h('select', {
+      'aria-label': `${slot.name}, set ${n}, RPE`,
+      onchange: () => { set.rpe = rpe.value ? +rpe.value : null; commit(); },
+    }, h('option', { value: '' }, '–'), [...new Set([...RPES, set.rpe ?? 6])].sort((a, b) => a - b)
+      .map((v) => h('option', { value: String(v), selected: set.rpe === v }, String(v))));
+    rows.push({ load, reps, rpe, tick });
   });
 
-  const rpe = [6, 7, 8, 9, 10].map((n) => h('button', {
-    type: 'button', 'aria-label': `${slot.name}, last set RPE ${n}`,
-    onclick: () => { entry.rpe = entry.rpe === n ? null : n; commit(); drawState(); },
-  }, String(n)));
   const painButton = button('', () => {
     entry.pain = !entry.pain;
     commit();
@@ -288,9 +310,9 @@ function exerciseView(s, slot, entry, earlier, commit) {
     E.stoppedLastTime(program, earlier, slot.name) &&
       h('p', {}, h('strong', {}, 'You stopped this last time. Start light and stop if it returns.')),
     hint,
-    rows.map(({ load, reps, tick }) => h('div', { className: 'set' },
-      h('label', {}, load, slot.bodyweight ? '+kg' : 'kg'), h('label', {}, reps, 'reps'), tick)),
-    h('div', { className: 'rpe' }, h('span', { className: 'muted' }, 'Last set RPE'), rpe),
+    h('div', { className: 'set heads muted small', 'aria-hidden': 'true' },
+      [slot.bodyweight ? '+kg' : 'kg', 'reps', 'RPE', ''].map((t) => h('span', {}, t))),
+    rows.map(({ load, reps, rpe, tick }) => h('div', { className: 'set' }, load, reps, rpe, tick)),
     painButton);
 }
 
@@ -299,7 +321,7 @@ function summaryView(s) {
   const upTo = [...E.sessionsBefore(state.sessions, s), s];
   const targets = E.dayTargets(program, state, s.day, E.addDays(s.date, 7), upTo);
   return [
-    ...sessionTitle(s),
+    ...sessionTitle(s, true),
     h('p', {}, s.easy ? 'Finished. Easy week, so targets stay the same.' : 'Finished. Next time:'),
     ...targets.map((t) => {
       const e = s.slots[t.slot.id];
@@ -360,10 +382,93 @@ function weekView() {
   ].filter(Boolean);
 }
 
+// ---------- Trends ----------
+
+const perWeek = (line) => `${signed(line.slope * 7)} kg a week`;
+
+function numbersTable(heads, rows) {
+  return h('details', {}, h('summary', { className: 'small' }, 'Numbers'),
+    h('table', { className: 'small num' },
+      h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, r.map((t) => h('td', {}, t)))))));
+}
+
+function trendsView() {
+  const { startDate } = state.settings;
+  const day = (d) => E.daysBetween(startDate, d);
+  const dates = [...state.sessions.filter((s) => s.finished).map((s) => s.date), ...Object.keys(state.weights)].sort();
+  if (!dates.length) return [h('h1', {}, 'Trends'), h('p', {}, 'Finish a session to start your trends.')];
+
+  // Every dated chart shares one time axis, at least two weeks long.
+  const from = dates[0];
+  const to = E.addDays(from, Math.max(14, E.daysBetween(from, dates.at(-1))));
+  const dated = { domain: [day(from), day(to)], ends: [longDate(from), longDate(to)] };
+  const byWeek = (list, y) => list.map((w) => ({ x: w.week, y: y(w), label: weekLabel(w.week) }));
+  const weekAxis = (points) => ({
+    domain: [points[0].x, points.at(-1).x], ends: [`W${points[0].x}`, points.length > 1 ? `W${points.at(-1).x}` : ''],
+  });
+  const section = (title, ...children) => h('section', { className: 'trends' }, h('h2', {}, title), ...children);
+
+  const strength = byWeek(E.strengthIndex(program, state.sessions, startDate), (w) => w.value);
+  const gained = strength.length > 1 && strength.at(-1).y - 100;
+  const percent = (y) => `${signed(y - 100)}%`;
+
+  const lifts = program.days.flatMap((d) => d.slots).filter((s) => s.track).flatMap((slot) => {
+    const series = E.e1rmSeries(slot.id, state.sessions);
+    if (!series.length) return [];
+    const points = series.map((p) => ({
+      x: day(p.date), y: p.value, label: longDate(p.date), note: `${kg(p.load)} × ${p.reps} at RPE ${kg(p.rpe)}`,
+    }));
+    const line = E.fitLine(points);
+    const value = (y) => `${y.toFixed(1)} kg`;
+    return h('details', { className: 'lift' },
+      h('summary', {},
+        h('span', { className: 'name' }, slot.name,
+          h('span', { className: 'muted small num' }, `${value(points.at(-1).y)}${line ? ` · ${perWeek(line)}` : ''}`)),
+        sparkline(points, line, dated.domain)),
+      chart({ title: slot.name, points, line, format: value, minSpan: 5, ...dated }),
+      numbersTable(['Date', 'Best set', 'Est. max'], points.map((p) => [p.label, p.note, value(p.y)]).reverse()));
+  });
+
+  const load = E.weeklyLoad(state.sessions, startDate);
+  const sets = byWeek(load, (w) => w.sets);
+  const rpe = byWeek(load.filter((w) => w.rpe != null), (w) => w.rpe);
+  const weights = Object.entries(state.weights).sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([d, y]) => ({ x: day(d), y, label: longDate(d) }));
+  const weightLine = E.fitLine(weights);
+
+  return [
+    h('h1', {}, 'Trends'),
+    h('p', { className: 'muted small' }, 'Dots are what you logged. The line is the trend, from three dots on.'),
+    section('Overall strength',
+      strength.length > 1 ? [
+        h('p', { className: 'hero' }, `${signed(gained)}%`),
+        h('p', { className: 'muted small' }, `Average change in estimated max across your main lifts since ${weekLabel(strength[0].x)}.`),
+        chart({ title: 'Overall strength', points: strength, line: E.fitLine(strength), format: percent, minSpan: 4,
+          tick: (v) => percent(v).replace('.0', ''), ...weekAxis(strength) }),
+      ] : h('p', { className: 'muted' }, 'Needs two weeks of main lifts with an RPE.')),
+    section('Estimated max',
+      lifts.length ? [h('p', { className: 'muted small' }, 'From your best set each session. An estimate, not a target.'), lifts]
+        : h('p', { className: 'muted' }, 'Log an RPE on a main lift to see it here.')),
+    sets.length > 0 && section('Sets per week',
+      chart({ title: 'Sets per week', points: sets, bars: true, format: (y) => `${y} sets`, minSpan: 10, ...weekAxis(sets) })),
+    rpe.length > 0 && section('Average RPE',
+      chart({ title: 'Average RPE', points: rpe, line: E.fitLine(rpe), format: (y) => y.toFixed(1), minSpan: 2, ...weekAxis(rpe) })),
+    weights.length > 0 && section('Bodyweight',
+      weightLine && h('p', { className: 'muted small' }, perWeek(weightLine)),
+      chart({ title: 'Bodyweight', points: weights, line: weightLine, format: (y) => `${kg(y)} kg`, minSpan: 2, ...dated })),
+    load.length > 0 && numbersTable(['Week', 'Strength', 'Sets', 'RPE'], load.map((w) => {
+      const s = strength.find((p) => p.x === w.week);
+      return [String(w.week), s ? percent(s.y) : '–', String(w.sets), w.rpe == null ? '–' : w.rpe.toFixed(1)];
+    }).reverse()),
+  ];
+}
+
 // ---------- Weight ----------
 
 function weightView() {
   const date = today();
+  const logged = ui.date ?? date; // the day being weighed in for
   const monday = E.mondayOf(date);
   const figures = h('div');
   const draw = () => {
@@ -383,21 +488,22 @@ function weightView() {
       food.missing ? h('p', {}, 'Not enough weigh-ins to adjust calories. Weigh in at least 3 times a week.') : '');
   };
   const input = numberInput({
-    min: 30, max: 300, get: () => state.weights[date],
-    set: (v) => { state.weights[date] = v; save(); draw(); },
+    min: 30, max: 300, get: () => state.weights[logged],
+    set: (v) => { state.weights[logged] = v; save(); draw(); },
     props: { className: 'big num', id: 'weight' },
   });
-  // Emptying the field removes today's weigh-in.
+  // Emptying the field removes that weigh-in.
   input.addEventListener('change', () => {
     if (input.value.trim()) return;
-    delete state.weights[date];
+    delete state.weights[logged];
     save();
     draw();
   });
   draw();
   return [
     h('h1', {}, 'Weight'),
-    h('div', { className: 'field' }, h('label', { htmlFor: 'weight' }, 'Today'), h('span', {}, input, ' kg')),
+    dateField(logged, (v) => go({ tab: 'weight', date: v })),
+    h('div', { className: 'field' }, h('label', { htmlFor: 'weight' }, logged === date ? 'Today' : longDate(logged)), h('span', {}, input, ' kg')),
     figures,
   ];
 }
@@ -435,7 +541,6 @@ async function doImport(e) {
 function settingsView() {
   const date = today();
   const { settings } = state;
-  const field = (label, control) => h('label', { className: 'field' }, h('span', {}, label), control);
   const auto = E.autoGates(program, state, date);
 
   const gate = (key, label) => field(label, h('select', {
@@ -498,12 +603,12 @@ function installView() {
 
 function render() {
   shownDate = today();
-  const view = ui.tab === 'weight' ? weightView() : ui.tab === 'today' ? todayView()
+  const view = ui.tab === 'weight' ? weightView() : ui.tab === 'today' ? todayView() : ui.tab === 'trends' ? trendsView()
     : ui.settings ? settingsView() : weekView();
   $('main').replaceChildren(h('div', { id: 'notes' }), ...view.filter(Boolean));
   drawNotes();
   $('tabs').hidden = false;
-  $('tabs').replaceChildren(...['today', 'week', 'weight'].map((tab) => h('button', {
+  $('tabs').replaceChildren(...['today', 'week', 'trends', 'weight'].map((tab) => h('button', {
     type: 'button', 'aria-current': ui.tab === tab ? 'page' : null, onclick: () => go({ tab }),
   }, tab[0].toUpperCase() + tab.slice(1))));
   drawTimer();

@@ -40,6 +40,12 @@ function history(slotId, sessions) {
     .map((s) => ({ date: s.date, ...s.slots[slotId] }));
 }
 
+// The RPE that steers the target: the hardest one logged. A blank last set counts as the cap.
+function entryRpe(entry) {
+  const sets = ticked(entry);
+  return Math.max(sets.at(-1).rpe ?? entry.cap, ...sets.map((s) => s.rpe ?? 0));
+}
+
 // ---------- 5.1 Next target ----------
 
 function mainLoad(sets) {
@@ -63,7 +69,7 @@ export function nextTarget(slot, sessions, sets, step = slot.step) {
 
   const done = ticked(last);
   const L = mainLoad(done);
-  const rpe = last.rpe ?? last.cap;
+  const rpe = entryRpe(last);
   const keep = (r) => Math.min(hi, Math.max(lo, r));
   const missed = (entry) => ticked(entry).some((s) => s.reps < lo);
   const target = (result, load, next) => {
@@ -88,13 +94,15 @@ export function nextTarget(slot, sessions, sets, step = slot.step) {
 
 export const e1rm = (load, reps, rpe) => load * (1 + (reps + 10 - rpe) / 30);
 
-function e1rmSeries(slotId, sessions) {
+// The best set of each session that has an RPE. Pain and easy weeks are left out.
+export function e1rmSeries(slotId, sessions) {
   return history(slotId, sessions)
-    .filter((e) => e.rpe != null && !e.pain)
-    .map((e) => {
-      const set = ticked(e).at(-1);
-      return { date: e.date, value: e1rm(set.load, set.reps, e.rpe) };
-    });
+    .filter((e) => !e.pain)
+    .flatMap((e) => ticked(e)
+      .filter((s) => s.rpe != null)
+      .map((s) => ({ date: e.date, value: e1rm(s.load, s.reps, s.rpe), load: s.load, reps: s.reps, rpe: s.rpe }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 1));
 }
 
 // `end` is the Sunday that closes the week being judged.
@@ -256,6 +264,63 @@ export function calories(program, state, date) {
   return { value, last, missing };
 }
 
+// ---------- Trends ----------
+
+// Least-squares line through { x, y } points, or null with fewer than three.
+export function fitLine(points) {
+  const n = points.length;
+  if (n < 3) return null;
+  const mx = points.reduce((t, p) => t + p.x, 0) / n;
+  const my = points.reduce((t, p) => t + p.y, 0) / n;
+  const spread = points.reduce((t, p) => t + (p.x - mx) ** 2, 0);
+  if (!spread) return null;
+  const slope = points.reduce((t, p) => t + (p.x - mx) * (p.y - my), 0) / spread;
+  return { slope, at: (x) => my + slope * (x - mx) };
+}
+
+// Overall strength, 100 at the start. Each week moves by the average change of the tracked lifts
+// trained that week, each against its own last best, so a new or skipped lift does not shift it.
+export function strengthIndex(program, sessions, startDate) {
+  const best = new Map(); // week -> Map(slot -> best estimated max)
+  for (const slot of program.days.flatMap((d) => d.slots).filter((s) => s.track)) {
+    for (const { date, value } of e1rmSeries(slot.id, sessions)) {
+      if (!value) continue;
+      const week = weekNumber(startDate, date);
+      if (!best.has(week)) best.set(week, new Map());
+      const lifts = best.get(week);
+      lifts.set(slot.id, Math.max(value, lifts.get(slot.id) ?? 0));
+    }
+  }
+  const last = new Map();
+  let value = 100;
+  return [...best.keys()].sort((a, b) => a - b).map((week) => {
+    const changes = [];
+    for (const [id, now] of best.get(week)) {
+      if (last.has(id)) changes.push(Math.log(now / last.get(id)));
+      last.set(id, now);
+    }
+    if (changes.length) value *= Math.exp(changes.reduce((a, b) => a + b, 0) / changes.length);
+    return { week, value };
+  });
+}
+
+// Sets done and average RPE for each week with a finished session.
+export function weeklyLoad(sessions, startDate) {
+  const weeks = new Map();
+  for (const s of sorted(sessions).filter((x) => x.finished)) {
+    const week = weekNumber(startDate, s.date);
+    if (!weeks.has(week)) weeks.set(week, { sets: 0, rpes: [] });
+    const total = weeks.get(week);
+    for (const set of Object.values(s.slots).flatMap(ticked)) {
+      total.sets += 1;
+      if (set.rpe != null) total.rpes.push(set.rpe);
+    }
+  }
+  return [...weeks].map(([week, { sets, rpes }]) => ({
+    week, sets, rpe: rpes.length ? rpes.reduce((a, b) => a + b, 0) / rpes.length : null,
+  }));
+}
+
 // ---------- Putting it together ----------
 
 export function contextOn(program, state, date) {
@@ -281,16 +346,17 @@ export function dayTargets(program, state, day, date, sessions = state.sessions)
   });
 }
 
-// A fresh log, pre-filled with the targets. It stores what was asked, so later changes never rewrite it.
+// A fresh log, pre-filled with the targets from earlier sessions. It stores what was asked, so later
+// changes never rewrite it.
 export function newSession(program, state, day, date, id) {
   const { week, phase, easy } = contextOn(program, state, date);
   const slots = {};
-  for (const t of dayTargets(program, state, day, date)) {
+  const earlier = sessionsBefore(state.sessions, { date, id });
+  for (const t of dayTargets(program, state, day, date, earlier)) {
     slots[t.slot.id] = {
       prescribed: t.sets,
       cap: t.cap,
-      sets: t.reps.map((reps) => ({ load: t.load, reps, done: false })),
-      rpe: null,
+      sets: t.reps.map((reps) => ({ load: t.load, reps, rpe: null, done: false })),
       pain: false,
     };
   }

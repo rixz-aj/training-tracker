@@ -11,10 +11,12 @@ const SLOT = { id: 'x', name: 'X', type: 'compound', reps: [6, 10], sets: [2, 3,
 let nextId = 1;
 const entry = (load, reps, rpe = null, o = {}) => {
   const loads = Array.isArray(load) ? load : reps.map(() => load);
-  const sets = reps.map((r, i) => ({ load: loads[i], reps: r, done: true }));
+  // A single RPE belongs to the last set; a list gives one per set.
+  const rpes = Array.isArray(rpe) ? rpe : reps.map((_, i) => (i === reps.length - 1 ? rpe : null));
+  const sets = reps.map((r, i) => ({ load: loads[i], reps: r, rpe: rpes[i], done: true }));
   const prescribed = o.prescribed ?? 3;
-  while (sets.length < prescribed) sets.push({ load: loads[0], reps: 6, done: false });
-  return { prescribed, cap: o.cap ?? 9, sets, rpe, pain: !!o.pain };
+  while (sets.length < prescribed) sets.push({ load: loads[0], reps: 6, rpe: null, done: false });
+  return { prescribed, cap: o.cap ?? 9, sets, pain: !!o.pain };
 };
 const session = (date, slots, o = {}) => ({
   id: nextId++, date, day: 'mon', week: 3, phase: 'build', easy: false, finished: true, slots, ...o,
@@ -279,4 +281,57 @@ test('a target set by hand replaces the value and restarts the wait', () => {
   const flat = weigh({ 1: 70, 2: 70, 3: 70, 4: 70, 5: 70, 6: 70 });
   const hand = [{ type: 'calories', value: 2500, date: E.addDays(monday(4), 2) }];
   assert.deepEqual([4, 5, 6, 7].map((w) => kcal(flat, w, hand)[0]), [2800, 2500, 2500, 2700]);
+});
+
+// ---------- RPE per set ----------
+
+test('the hardest set steers the target', () => {
+  is(next([entry(100, [10, 10, 10], [10, 8, 8])]), 'repeat', 100, [10, 10, 10]);
+  is(next([entry(100, [9, 8, 7], [9.5, null, 8])]), 'repeat', 100, [9, 8, 7]);
+  is(next([entry(100, [9, 8, 7], [6, 6.5, 7])]), 'reps', 100, [10, 10, 9]);
+  is(next([entry(100, [9, 8, 7], [6, 7, 8])]), 'reps', 100, [10, 9, 8]);
+});
+test('a blank last set counts as the cap even if earlier sets were easy', () =>
+  is(next([entry(100, [9, 8, 7], [6, 6, null])]), 'reps', 100, [10, 9, 8]));
+test('estimated max takes the best set that has an RPE', () => {
+  const [p, ...rest] = E.e1rmSeries('x', [session(START, { x: entry([100, 110, 120], [8, 6, 5], [8, 8, null]) })]);
+  assert.deepEqual([p.load, p.reps, p.rpe, p.value.toFixed(1)], [110, 6, 8, '139.3']);
+  assert.equal(rest.length, 0);
+});
+
+// ---------- Logging for another date ----------
+
+test('a session for a past date only looks at what came before it', () => {
+  const s = [session('2027-01-11', { 'mon-high-bar': entry(100, [8, 8, 8], 8) }),
+    session('2027-01-18', { 'mon-high-bar': entry(120, [8, 8, 8], 8) })];
+  const made = E.newSession(program, state({ sessions: s }), 'mon', '2027-01-13', 999999);
+  assert.deepEqual([made.week, made.slots['mon-high-bar'].sets[0]],
+    [3, { load: 100, reps: 9, rpe: null, done: false }]);
+});
+
+// ---------- Trends ----------
+
+test('trend line', () => {
+  const line = E.fitLine([{ x: 0, y: 1 }, { x: 1, y: 3 }, { x: 2, y: 5 }]);
+  assert.deepEqual([line.slope, line.at(3)], [2, 7]);
+  assert.equal(E.fitLine([{ x: 0, y: 1 }, { x: 1, y: 3 }]), null);
+  assert.equal(E.fitLine([1, 2, 3].map((y) => ({ x: 5, y }))), null);
+});
+test('overall strength averages changes; new and skipped lifts do not shift it', () => {
+  const at = (w, slots) => session(monday(w), Object.fromEntries(
+    Object.entries(slots).map(([id, kg]) => [id, entry(kg, [8, 8, 8], 8)])));
+  const index = E.strengthIndex(program, [
+    at(1, { 'mon-high-bar': 100 }),
+    at(2, { 'mon-high-bar': 110, 'thu-rdl': 50 }),
+    at(3, { 'thu-rdl': 50, 'mon-high-bar': 110 }),
+    at(5, { 'thu-rdl': 55 }),
+  ], START);
+  assert.deepEqual(index.map((p) => [p.week, p.value.toFixed(1)]),
+    [[1, '100.0'], [2, '110.0'], [3, '110.0'], [5, '121.0']]);
+});
+test('weekly sets and average RPE', () => {
+  const s = [session(START, { a: entry(50, [8, 8], [7, 8]), b: entry(50, [8], null) }),
+    session(monday(2), { a: entry(50, [8], null) }),
+    session(monday(2), { a: entry(50, [8, 8], 8) }, { finished: false })];
+  assert.deepEqual(E.weeklyLoad(s, START), [{ week: 1, sets: 3, rpe: 7.5 }, { week: 2, sets: 1, rpe: null }]);
 });
