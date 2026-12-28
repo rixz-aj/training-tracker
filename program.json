@@ -1,0 +1,44 @@
+{
+  "startDate": "2026-12-28",
+  "proteinG": 105,
+  "startCalories": 2600,
+  "days": [
+    { "day": "mon", "name": "Quads", "slots": [
+      { "id": "mon-high-bar", "name": "High-bar squat", "type": "compound", "reps": [6, 10], "sets": [2, 3, 3], "restSec": 180, "step": 2.5, "gate": "main", "track": true, "lift": "leg" },
+      { "id": "mon-leg-press", "name": "Leg press, feet low", "type": "compound", "reps": [10, 15], "sets": [2, 3, 3], "restSec": 150, "step": 5, "gate": "main", "track": true },
+      { "id": "mon-leg-ext", "name": "Leg extension, leaned back", "type": "isolation", "reps": [12, 20], "sets": [2, 2, 3], "restSec": 90, "step": 2.5, "gate": "main" },
+      { "id": "mon-leg-curl", "name": "Seated leg curl", "type": "isolation", "reps": [10, 15], "sets": [2, 2, 3], "restSec": 90, "step": 2.5, "gate": "main" },
+      { "id": "mon-calf", "name": "Standing calf raise", "type": "isolation", "reps": [8, 15], "sets": [2, 3, 4], "restSec": 90, "step": 2.5, "gate": "main" }
+    ] },
+    { "day": "tue", "name": "Upper", "slots": [
+      { "id": "tue-incline-db", "name": "Incline dumbbell press", "type": "compound", "reps": [6, 10], "sets": [2, 3, 4], "restSec": 150, "step": 2, "gate": "chest", "track": true, "lift": "chest" },
+      { "id": "tue-pull-up", "name": "Weighted pull-up", "type": "compound", "reps": [6, 10], "sets": [2, 3, 3], "restSec": 150, "step": 2.5, "gate": "main", "bodyweight": true },
+      { "id": "tue-machine-press", "name": "Machine chest press", "type": "compound", "reps": [8, 12], "sets": [2, 3, 3], "restSec": 120, "step": 2.5, "gate": "chest", "track": true, "lift": "chest" },
+      { "id": "tue-row", "name": "Chest-supported row", "type": "compound", "reps": [8, 12], "sets": [2, 3, 3], "restSec": 120, "step": 2.5, "gate": "main", "track": true },
+      { "id": "tue-cable-fly", "name": "Cable fly", "type": "isolation", "reps": [12, 20], "sets": [2, 2, 3], "restSec": 90, "step": 2.5, "gate": "chest" },
+      { "id": "tue-lateral", "name": "Lateral raise", "type": "isolation", "reps": [12, 20], "sets": [2, 3, 4], "restSec": 90, "step": 1, "gate": "main" }
+    ] },
+    { "day": "thu", "name": "Glutes and hamstrings", "slots": [
+      { "id": "thu-rdl", "name": "Romanian deadlift", "type": "compound", "reps": [6, 10], "sets": [2, 3, 3], "restSec": 180, "step": 2.5, "gate": "main", "track": true, "lift": "leg" },
+      { "id": "thu-hip-thrust", "name": "Hip thrust", "type": "compound", "reps": [8, 12], "sets": [2, 3, 3], "restSec": 120, "step": 2.5, "gate": "main", "track": true },
+      { "id": "thu-leg-curl", "name": "Seated leg curl", "type": "isolation", "reps": [10, 15], "sets": [2, 3, 3], "restSec": 90, "step": 2.5, "gate": "main" },
+      { "id": "thu-leg-ext", "name": "Leg extension, leaned back", "type": "isolation", "reps": [12, 20], "sets": [2, 2, 2], "restSec": 90, "step": 2.5, "gate": "main" },
+      { "id": "thu-abduction", "name": "Hip abduction", "type": "isolation", "reps": [15, 20], "sets": [2, 2, 3], "restSec": 90, "step": 2.5, "gate": "main" }
+    ] },
+    { "day": "fri", "name": "Upper", "slots": [
+      { "id": "fri-flat-press", "name": "Flat dumbbell or barbell press", "type": "compound", "reps": [6, 10], "sets": [2, 3, 4], "restSec": 150, "step": 2, "gate": "chest", "track": true, "lift": "chest" },
+      { "id": "fri-pulldown", "name": "Lat pulldown", "type": "compound", "reps": [8, 12], "sets": [2, 3, 3], "restSec": 120, "step": 2.5, "gate": "main", "track": true },
+      { "id": "fri-dip", "name": "Dip, leaning forward", "type": "compound", "reps": [8, 12], "sets": [2, 3, 3], "restSec": 120, "step": 2.5, "gate": "chest", "bodyweight": true },
+      { "id": "fri-pec-deck", "name": "Pec deck", "type": "isolation", "reps": [12, 20], "sets": [2, 2, 3], "restSec": 90, "step": 2.5, "gate": "chest" },
+      { "id": "fri-lateral", "name": "Lateral raise", "type": "isolation", "reps": [12, 20], "sets": [2, 3, 4], "restSec": 90, "step": 1, "gate": "main" },
+      { "id": "fri-rear-delt", "name": "Rear delt fly", "type": "isolation", "reps": [12, 20], "sets": [2, 2, 2], "restSec": 90, "step": 1, "gate": "main" },
+      { "id": "fri-curl", "name": "Incline dumbbell curl", "type": "isolation", "reps": [10, 15], "sets": [2, 3, 3], "restSec": 90, "step": 1, "gate": "main" }
+    ] },
+    { "day": "sat", "name": "Legs, shorter", "slots": [
+      { "id": "sat-hack-squat", "name": "Hack squat", "type": "compound", "reps": [6, 10], "sets": [2, 2, 3], "restSec": 180, "step": 2.5, "gate": "main", "track": true, "lift": "leg" },
+      { "id": "sat-split-squat", "name": "Bulgarian split squat, per leg", "type": "compound", "reps": [8, 12], "sets": [2, 3, 3], "restSec": 120, "step": 2, "gate": "main", "track": true },
+      { "id": "sat-leg-curl", "name": "Seated leg curl", "type": "isolation", "reps": [10, 15], "sets": [2, 2, 2], "restSec": 90, "step": 2.5, "gate": "main" },
+      { "id": "sat-calf", "name": "Standing calf raise", "type": "isolation", "reps": [10, 15], "sets": [2, 3, 3], "restSec": 90, "step": 2.5, "gate": "main" }
+    ] }
+  ]
+}
