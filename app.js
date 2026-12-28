@@ -102,7 +102,7 @@ const dismissed = (key) => state.decisions.some((d) => d.type === 'dismiss' && d
 const go = (next) => {
   const from = ui;
   const spot = () => {
-    const el = document.querySelector('.calendar [aria-pressed=true]');
+    const el = document.querySelector('.calendar [aria-pressed=true] span');
     return el && { el, x: el.offsetLeft, y: el.offsetTop };
   };
   const old = spot();
@@ -224,10 +224,10 @@ function monthView() {
         'aria-pressed': String(date === chosen), 'aria-current': isToday ? 'date' : null,
         'aria-label': [fullDate(date), isToday && 'today', plan && `training, ${plan.name}`, done && 'done'].filter(Boolean).join(', '),
         onclick: () => go({ tab: 'calendar', date, month }),
-      }, h('span', {}, String(+date.slice(8))), h('i', { className: done ? 'done' : plan ? 'plan' : '' }, done ? '✓' : '')));
+      }, h('span', {}, h('em', {}, String(+date.slice(8)))), h('i', { className: done ? 'done' : plan ? 'plan' : '' }, done ? '✓' : '')));
     }
     if (blanks) cells[0].classList.add(`skip-${blanks}`);
-    const grid = h('div', { className: 'month num' },
+    const grid = h('div', { className: 'month' },
       ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => h('b', { 'aria-hidden': 'true' }, d)), cells);
     root.replaceChildren(
       h('div', { className: 'row' },
@@ -267,8 +267,8 @@ function dayView(date) {
     view.push(
       h('p', { className: 'muted' }, `${weekLabel(week)} · ${plan.name}${E.isEasy(state.decisions, date) ? ' · easy week' : ''}`),
       doneOn && h('p', {}, `Already done on ${longDate(doneOn)}.`),
-      button(date < now ? 'Log this session' : date > now ? 'Do this today' : 'Start session',
-        start(plan.day, date < now ? date : now), 'main-button'),
+      button(date === now ? 'Start session' : 'Do this today', start(plan.day, now), 'main-button'),
+      date < now && button(`I did this on ${longDate(date)}`, start(plan.day, date)),
       ...E.dayTargets(program, state, plan.day, date, earlier, now).map((t) => targetRow(t)));
   } else if (!logged.length) {
     view.push(h('p', {}, week < 1 ? `The program starts on ${longDate(E.mondayOf(state.settings.startDate))}.` : 'Rest'));

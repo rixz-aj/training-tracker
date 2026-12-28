@@ -113,32 +113,31 @@ input:disabled, button:disabled { opacity: .4; }
 .turn [aria-label] { font-size: 26px; line-height: 1; }
 .month { display: grid; grid-template-columns: repeat(7, 1fr); margin: 4px -10px 0; text-align: center; }
 .month b { color: var(--muted); font-size: 13px; font-weight: 400; }
-.date { position: relative; height: 50px; padding-top: 4px; text-align: center; line-height: 32px; }
-.date span { display: block; }
-.date::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: calc(50% - 17px);
-  z-index: -1;
-  width: 34px;
-  height: 34px;
-  box-sizing: border-box;
-  border-radius: 50%;
+.date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  height: 50px;
+  padding-top: 3px;
 }
-.date, .month { z-index: 0; }
+/* The circle belongs to the number, so the two always share a centre. */
+.date span { position: relative; z-index: 0; display: grid; place-items: center; width: 34px; height: 34px; line-height: 1; }
+.date span::before { content: ""; position: absolute; inset: 0; z-index: -1; box-sizing: border-box; border-radius: 50%; }
+/* Trims the font's uneven space above and below, leaving just the height of the digits to centre. */
+.date em { display: block; text-box: trim-both cap alphabetic; }
 .date.today { color: var(--accent); font-weight: 700; }
-.date.today::before { border: 2px solid var(--accent); }
+.date.today span::before { border: 2px solid var(--accent); }
 .date[aria-pressed=true] { color: var(--bg); font-weight: 600; }
-.date[aria-pressed=true]::before { background: var(--accent); }
-.date.today[aria-pressed=true]::before { padding: 2px; background-clip: content-box; }
+.date[aria-pressed=true] span::before { background: var(--accent); }
+.date.today[aria-pressed=true] span::before { padding: 2px; background-clip: content-box; }
 .skip-1 { grid-column-start: 2; }
 .skip-2 { grid-column-start: 3; }
 .skip-3 { grid-column-start: 4; }
 .skip-4 { grid-column-start: 5; }
 .skip-5 { grid-column-start: 6; }
 .skip-6 { grid-column-start: 7; }
-i { font-style: normal; }
+i, em { font-style: normal; }
 .date i { display: block; height: 10px; font-size: 11px; font-weight: 700; line-height: 10px; color: var(--accent); }
 .date .plan { width: 6px; height: 6px; margin: 2px auto; }
 .plan { background: var(--accent); border-radius: 50%; }
